@@ -2,6 +2,11 @@
 
 La version affichée dans l'appli est `v1.0.N (hash)` : N est le nombre de commits depuis la version de base.
 
+## [1.0] — 2026-11-20 (ancien système de noms)
+- 🏷️ **Les copies portent le numéro de l'épisode voisin** : `Chicago P.D.S04E09.part1(FIRE)…` à côté de `Chicago P.D.S04E09.part2(PD)…`, au lieu de `S00E100`. Sur une tablette qui trie par nom, les parties se lisent côte à côte et dans l'ordre. Emby, lui, les place grâce à la position écrite dans la fiche NFO (« avant l'épisode X »). Les anciennes copies `S00E1xx` sont renommées au prochain rangement.
+- 🔒 **Fiche verrouillée** : les fiches des copies reçoivent `<lockdata>true</lockdata>`, pour qu'Emby ne les réécrive plus.
+- ✂️ **Versions séparées dans Emby** : après un rangement, l'appli demande à Emby de séparer les fichiers qu'il aurait regroupés en « versions » d'un même épisode, pour que chaque partie ait sa propre fiche.
+
 ## [1.0] — 2026-10-20 (audit)
 - 📼 **Saison que tu ne gardes plus** : quand un crossover touche une saison que tu n'as plus (tu ne gardes que les saisons pas encore vues), l'appli te demande si tu veux quand même l'ajouter dans cette série. « Seulement dans les autres séries » : l'épisode sert juste de source, puis il est retiré, sans garder de dossier de saison.
 - 🛡️ **Rangement sûr** : en cas d'erreur en cours de route, tout est remis comme avant automatiquement ; une copie n'apparaît sous son nom qu'une fois complète ; une annulation qui rencontre un problème ne perd plus le journal et peut être relancée.

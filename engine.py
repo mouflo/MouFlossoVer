@@ -153,7 +153,7 @@ def file_prefix(series_dir):
 
 
 def release_suffix(stem_name):
-    m = re.match(r"^.*?S\d{2}\.?E\d{2}(?:[.-]part(?:ie)?\d\.?(?:\([A-Za-z0-9]+\))?)?", stem_name)
+    m = re.match(r"^.*?S\d{2}\.?E\d{2,4}(?!\d)(?:[.-]part(?:ie)?\d\.?(?:\([A-Za-z0-9]+\))?)?", stem_name)
     return stem_name[m.end():] if m else ""
 
 
@@ -204,6 +204,16 @@ def slot_pref(c, sid):
         if sid in ids:
             n += sum(1 for v in o["parts"].values() if v["s"]["id"] != sid and not v.get("ref") and not v.get("nocopy"))
     return n
+
+
+def slot_hote(own_parts, repere, p):
+    """Numéro S/E que porte, dans son NOM, la copie de la partie p reçue par une série (ancien système : Chicago Fire.S05E09.part2(PD)).
+    C'est l'épisode d'origine voisin : celui de la partie juste avant, sinon de la partie juste après. Sur une tablette qui trie par
+    nom, la copie se range ainsi à côté de son épisode. Emby, lui, la place grâce à la position écrite dans la fiche."""
+    avant = [q for q in own_parts if q["part"] < p["part"]]
+    apres = [q for q in own_parts if q["part"] > p["part"]]
+    h = max(avant, key=lambda q: q["part"]) if avant else (min(apres, key=lambda q: q["part"]) if apres else repere)
+    return h["season"], h["ep"]
 
 
 def saison_abandonnee(s, saison):
@@ -672,7 +682,6 @@ def make_plan(c):
         sdir = owners[(t["seriesId"], t["season"], t["ep"])]["dir"]
         spath = t["path"]
         prefix = file_prefix(spath)
-        used = used_slots(spath) | allocated.setdefault(sid, set())
         for p in parts:
             if p["seriesId"] == sid or p["ref"] or p["nocopy"]:      # « nocopy » : cette partie reste dans sa série
                 continue
@@ -713,34 +722,34 @@ def make_plan(c):
                         continue
                 existing = f
                 break
+            hs, he = slot_hote(own_parts, repere, p)
             if existing:
                 est = stem_of(existing)
-                sm = re.search(r"S00E(\d+)", existing)
-                if sm and int(sm.group(1)) >= SLOT_START:
-                    ni = nfo_info(os.path.join(sdir, est + ".nfo"))
-                    titre_abime = bool(ow_title and ni and ni["title"].strip() != ow_title.strip())
-                    need = not ni or not position_ok(ni["text"], airs) or ("<sorttitle>%02d " % p["part"]) not in ni["text"] or titre_abime
-                    if need and ni:
-                        op = {"kind": "patch_nfo", "path": os.path.join(sdir, est + ".nfo"), "season": 0,
-                              "episode": int(sm.group(1)), "airs": list(airs), "part": p["part"],
-                              "label": "Position de %s (part %d) dans %s" % (p["series"], p["part"], t["series"])}
-                        if titre_abime:
-                            op["title"] = ow_title
-                            op["label"] = "Remettre le titre « %s » de %s (part %d) dans %s" % (ow_title, p["series"], p["part"], t["series"])
-                        ops.append(op)
+                voulu = "%s.S%02dE%02d.part%d(%s)%s" % (prefix, hs, he, p["part"], p["tag"], release_suffix(est))
+                if est != voulu:
+                    if any(os.path.exists(os.path.join(sdir, voulu + f[len(est):])) for f in group_files(sdir, est)):
+                        blockers.append("Destination existante : %s" % voulu)
+                        continue
+                    ops.append({"kind": "rename_group", "dir": sdir, "from_stem": est, "to_stem": voulu,
+                                "files": group_files(sdir, est),
+                                "label": "Mettre %s (part %d) au nom %s dans %s" % (p["series"], p["part"], "S%02dE%02d" % (hs, he), t["series"])})
+                    ops.append({"kind": "patch_nfo", "path": os.path.join(sdir, voulu + ".nfo"), "season": 0, "episode": he,
+                                "airs": list(airs), "part": p["part"], "label": "Corriger le NFO de %s (part %d)" % (p["series"], p["part"])})
                     continue
-                n = next(i for i in range(slot_pref(c, sid), 999) if i not in used)
-                used.add(n)
-                new_est = "%s.S00E%02d.part%d(%s)%s" % (prefix, n, p["part"], p["tag"], release_suffix(est))
-                ops.append({"kind": "rename_group", "dir": sdir, "from_stem": est, "to_stem": new_est,
-                            "files": group_files(sdir, est),
-                            "label": "Migrer %s (part %d) de %s vers S00E%02d" % (p["series"], p["part"], t["series"], n)})
-                ops.append({"kind": "patch_nfo", "path": os.path.join(sdir, new_est + ".nfo"), "season": 0, "episode": n,
-                            "airs": list(airs), "part": p["part"], "label": "Corriger le NFO de %s (part %d)" % (p["series"], p["part"])})
+                ni = nfo_info(os.path.join(sdir, est + ".nfo"))
+                titre_abime = bool(ow_title and ni and ni["title"].strip() != ow_title.strip())
+                need = (not ni or not position_ok(ni["text"], airs) or ("<sorttitle>%02d " % p["part"]) not in ni["text"]
+                        or "<lockdata>true</lockdata>" not in ni["text"] or titre_abime or ("<episode>%d</episode>" % he) not in ni["text"])
+                if need and ni:
+                    op = {"kind": "patch_nfo", "path": os.path.join(sdir, est + ".nfo"), "season": 0,
+                          "episode": he, "airs": list(airs), "part": p["part"],
+                          "label": "Position de %s (part %d) dans %s" % (p["series"], p["part"], t["series"])}
+                    if titre_abime:
+                        op["title"] = ow_title
+                        op["label"] = "Remettre le titre « %s » de %s (part %d) dans %s" % (ow_title, p["series"], p["part"], t["series"])
+                    ops.append(op)
                 continue
-            n = next(i for i in range(slot_pref(c, sid), 999) if i not in used)
-            used.add(n)
-            new_stem = "%s.S00E%02d.part%d(%s)%s" % (prefix, n, p["part"], p["tag"], release_suffix(ow_stem))
+            new_stem = "%s.S%02dE%02d.part%d(%s)%s" % (prefix, hs, he, p["part"], p["tag"], release_suffix(ow_stem))
             dst_exists = [f for f in group_files(ow["dir"], ow_stem)
                           if os.path.exists(os.path.join(sdir, new_stem + f[len(ow_stem):]))]
             if dst_exists:
@@ -748,12 +757,12 @@ def make_plan(c):
                 continue
             ops.append({"kind": "copy_group", "src_dir": ow["dir"], "dir": sdir, "from_stem": ow_stem, "to_stem": new_stem,
                         "files": group_files(ow["dir"], ow_stem),
-                        "label": "Copier %s (part %d) dans %s en S00E%02d" % (p["series"], p["part"], t["series"], n)})
+                        "label": "Copier %s (part %d) dans %s en S%02dE%02d" % (p["series"], p["part"], t["series"], hs, he)})
             if not ow_nfo:       # pas de fiche (épisode invité) : on en crée une depuis les infos de Sonarr
                 ops.append({"kind": "make_nfo", "path": os.path.join(sdir, new_stem + ".nfo"), "title": p["title"],
-                            "plot": p["overview"], "aired": p["airDate"], "season": 0, "episode": n,
+                            "plot": p["overview"], "aired": p["airDate"], "season": 0, "episode": he,
                             "label": "Créer la fiche de %s (part %d) dans %s" % (p["series"], p["part"], t["series"])})
-            ops.append({"kind": "patch_nfo", "path": os.path.join(sdir, new_stem + ".nfo"), "season": 0, "episode": n,
+            ops.append({"kind": "patch_nfo", "path": os.path.join(sdir, new_stem + ".nfo"), "season": 0, "episode": he,
                         "airs": list(airs), "part": p["part"], "label": "Corriger le NFO de la copie %s dans %s" % (p["series"], t["series"])})
     return {"ops": ops + own_ops, "blockers": blockers, "warnings": warnings}
 
@@ -968,7 +977,7 @@ def _execute(c, plan, st):
                     raise RuntimeError("Destination existe déjà : " + op["path"])
                 with open(op["path"], "w", encoding="utf-8") as f:
                     f.write('<?xml version="1.0" encoding="utf-8" standalone="yes"?>\n<episodedetails>\n  <title>%s</title>\n'
-                            '  <plot>%s</plot>\n  <aired>%s</aired>\n  <episode>%d</episode>\n  <season>%d</season>\n</episodedetails>\n'
+                            '  <plot>%s</plot>\n  <aired>%s</aired>\n  <episode>%d</episode>\n  <season>%d</season>\n  <lockdata>true</lockdata>\n</episodedetails>\n'
                             % (escape(op["title"]), escape(op["plot"]), op["aired"], op["episode"], op["season"]))
                 manifest["actions"].append({"type": "copy", "to": op["path"]})     # l'annulation supprimera ce fichier créé par nous
                 flush()
@@ -996,7 +1005,9 @@ def _execute(c, plan, st):
                     t = re.sub(r"\s*<sorttitle>.*?</sorttitle>", "", t, flags=re.S)
                     if mt:
                         t = t.replace(mt.group(0), mt.group(0) + "\n  <sorttitle>%02d %s</sorttitle>" % (op["part"], mt.group(1).strip()), 1)
-                ins = "  <airsbefore_season>%d</airsbefore_season>\n  <airsbefore_episode>%d</airsbefore_episode>\n" % tuple(op["airs"])
+                t = re.sub(r"\s*<lockdata>.*?</lockdata>", "", t, flags=re.S)
+                ins = ("  <airsbefore_season>%d</airsbefore_season>\n  <airsbefore_episode>%d</airsbefore_episode>\n"
+                       "  <lockdata>true</lockdata>\n" % tuple(op["airs"]))
                 if "</episodedetails>" not in t:
                     raise RuntimeError("NFO sans </episodedetails> : " + op["path"])
                 t = t.replace("</episodedetails>", ins + "</episodedetails>")

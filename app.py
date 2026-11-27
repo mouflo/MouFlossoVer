@@ -132,6 +132,8 @@ def _api_apply(cid):
                 engine.JOB.update(label="Actualisation d'Emby…", pct=100)
                 res["emby"] = emby.actualiser(_dossiers(c))
                 logger.info("%s", res["emby"])
+                _threading.Thread(target=lambda d=_dossiers(c): logger.info("%s", emby.separer_versions(d) or "Emby : aucune version à séparer."),
+                                  daemon=True).start()
             engine.JOB.update(state="fini", ok=bool(res.get("ok")), pct=100 if res.get("ok") else engine.JOB.get("pct", 0),
                               message=("Crossover organisé (%d actions)." % res.get("actions", 0)) if res.get("ok") else res.get("error", "Échec"),
                               emby=res.get("emby", ""))
